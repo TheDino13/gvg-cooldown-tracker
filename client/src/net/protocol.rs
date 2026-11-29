@@ -29,11 +29,24 @@ pub enum ServerMsg {
     /// В паке гильдии новая версия (кто-то переснял эталон после патча).
     PackUpdated { version: u32 },
     Pong,
+    /// Сервер не разобрал наше сообщение (FrostBloom шлёт `{"type":"error","reason":...}`).
+    Error { reason: String },
+    /// Любой тип, которого этот клиент ещё не знает: игнорируем, а не рвём соединение.
+    #[serde(other)]
+    Unknown,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_and_error_messages_parse() {
+        let e: ServerMsg = serde_json::from_str(r#"{"type":"error","reason":"bad"}"#).unwrap();
+        assert_eq!(e, ServerMsg::Error { reason: "bad".into() });
+        let u: ServerMsg = serde_json::from_str(r#"{"type":"something_new","x":1}"#).unwrap();
+        assert_eq!(u, ServerMsg::Unknown);
+    }
 
     #[test]
     fn auth_is_tagged() {

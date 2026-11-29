@@ -4,3 +4,5 @@ client/profiles/*/captures/
 __pycache__/
 *.egg-info/
 .venv/
+target-e2e/
+dataset/
