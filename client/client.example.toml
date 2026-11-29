@@ -1,0 +1,7 @@
+# Скопируйте в client.toml рядом с exe.
+server_url = "wss://frostbloom.duckdns.org"
+guild_id = "123456789"
+token = "вставьте токен роли tracker из owner → Tokens"
+client_id = "pc-arseniy"
+profile_dir = "profiles/example"
+frame_interval_ms = 150

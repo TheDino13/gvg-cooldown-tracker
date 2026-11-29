@@ -1,0 +1,29 @@
+# Личная раскладка: только зоны (x1, y1, x2, y2 в долях экрана). Создаётся вкладкой «Калибровка».
+
+[layout]
+resolution = [2560, 1440]
+ui_scale = 1.0
+
+[[zone]]
+trigger = "boss_spawn"
+roi = [0.02, 0.62, 0.30, 0.78]
+
+[[zone]]
+trigger = "enemy_heal_cut"
+roi = [0.40, 0.80, 0.60, 0.86]
+
+[[zone]]
+trigger = "enemy_double_damage"
+roi = [0.40, 0.80, 0.60, 0.86]
+
+[[zone]]
+trigger = "city_shield"
+roi = [0.40, 0.80, 0.60, 0.86]
+
+[[zone]]
+trigger = "enemy_used_x"
+roi = [0.02, 0.62, 0.30, 0.78]
+
+[[zone]]
+trigger = "my_skill_1"
+roi = [0.45, 0.92, 0.47, 0.96]

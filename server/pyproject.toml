@@ -1,0 +1,13 @@
+[project]
+name = "frostbloom-tracker"
+version = "0.1.0"
+description = "Серверная часть GvG Cooldown Tracker для FrostBloom: ws/tracker, дедуп, приоритетный голос"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.110", "redis>=5", "pydantic>=2"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.23", "httpx", "fakeredis>=2.20"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
