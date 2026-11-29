@@ -23,16 +23,41 @@ struct Args {
     /// Не запускать захват экрана: только ручные кнопки и хоткеи (этап M0).
     #[arg(long)]
     no_capture: bool,
+    /// С --replay: проигрывать кадры в реальном времени через весь рантайм и сервер из client.toml,
+    /// как будто это живой захват. Проверка связки с ботом без игры.
+    #[arg(long, requires = "replay")]
+    live: bool,
+    /// Без окна: печатать события шины в консоль (свои, чужие, статус сервера).
+    /// С --live выходит через 3 с после последнего кадра.
+    #[arg(long)]
+    headless: bool,
 }
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
     let args = Args::parse();
 
+    if let (Some(frames), true) = (&args.replay, args.live) {
+        let cfg = ClientConfig::load(&args.config).with_context(|| format!("настройки {}", args.config.display()))?;
+        let profile = Profile::load(args.profile.as_ref().unwrap_or(&cfg.profile_dir))?;
+        let src = gvg_tracker::capture::replay::DirSource::open(frames, args.fps)?;
+        let source = Box::new(gvg_tracker::capture::replay::PacedSource::new(src, args.fps));
+        let rt = tokio::runtime::Runtime::new()?;
+        let handle = gvg_tracker::runtime::start(&rt, cfg, profile.clone(), Some(source))?;
+        return if args.headless { rt.block_on(headless(handle, true)) } else { run_ui(profile, handle) };
+    }
+
     if let Some(frames) = &args.replay {
         let dir = args.profile.clone().context("для --replay нужен --profile")?;
         let profile = Profile::load(&dir)?;
         let r = gvg_tracker::replay::run(&profile, frames, args.fps)?;
+        if let Some(expected) = gvg_tracker::replay::load_expected(frames)? {
+            println!("запас по порогу (пик у событий / максимум вдали от них):");
+            for m in gvg_tracker::replay::margins(&profile, &r, &expected) {
+                let f = |v: Option<f32>| v.map_or("—".to_string(), |v| format!("{v:.3}"));
+                println!("  {:<22} порог {:.2}  у событий ≥ {}  вдали ≤ {}", m.trigger, m.threshold, f(m.weakest_hit), f(m.strongest_miss));
+            }
+        }
         println!("кадров: {}, событий: {}", r.frames, r.fired.len());
         for (t, at) in &r.fired {
             println!("  {at:8.1} с  {t}");
@@ -53,7 +78,47 @@ fn main() -> Result<()> {
     let rt = tokio::runtime::Runtime::new()?;
     let source = if args.no_capture { None } else { capture_source(&cfg) };
     let handle = gvg_tracker::runtime::start(&rt, cfg, profile.clone(), source)?;
+    if args.headless {
+        return rt.block_on(headless(handle, false));
+    }
     run_ui(profile, handle)
+}
+
+/// Печать шины в консоль одной строкой JSON на сообщение (удобно разбирать скриптом).
+async fn headless(handle: gvg_tracker::runtime::Handle, exit_after_capture: bool) -> Result<()> {
+    use gvg_tracker::event::{BusMsg, Origin};
+    let mut rx = handle.bus.subscribe();
+    let mut deadline: Option<tokio::time::Instant> = None;
+    loop {
+        let msg = match deadline {
+            Some(d) => match tokio::time::timeout_at(d, rx.recv()).await {
+                Ok(m) => m,
+                Err(_) => return Ok(()),
+            },
+            None => rx.recv().await,
+        };
+        let line = match msg {
+            Ok(BusMsg::Event { event, origin }) => serde_json::json!({
+                "kind": if origin == Origin::Local { "local" } else { "remote" },
+                "trigger": event.trigger, "source": event.source, "client_id": event.client_id,
+                "confidence": event.confidence, "observed_at": event.observed_at, "elapsed_frac": event.elapsed_frac,
+            }),
+            Ok(BusMsg::Server { connected, session_active }) => {
+                serde_json::json!({"kind": "server", "connected": connected, "session_active": session_active})
+            }
+            Ok(BusMsg::Capture { running, fps }) => {
+                if !running && exit_after_capture {
+                    deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_secs(3));
+                }
+                serde_json::json!({"kind": "capture", "running": running, "fps": fps})
+            }
+            Ok(BusMsg::PackUpdated { version }) => serde_json::json!({"kind": "pack_updated", "version": version}),
+            Ok(BusMsg::ResetTimer { trigger }) => serde_json::json!({"kind": "reset", "trigger": trigger}),
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => serde_json::json!({"kind": "lagged", "n": n}),
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
+        };
+        println!("{line}");
+    }
 }
 
 #[cfg(windows)]

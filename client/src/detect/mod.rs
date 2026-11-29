@@ -59,19 +59,26 @@ pub fn load_gray(path: &std::path::Path) -> Result<GrayImage> {
 
 /// Собирает детекторы для всех триггеров профиля, у которых есть зона и эталон.
 pub fn build_detectors(profile: &Profile) -> Result<Vec<ZoneDetector>> {
+    build_detectors_with(profile, ncc::Method::default())
+}
+
+/// То же с выбранным счётом совпадения (для сравнения NCC и ZNCC на записи).
+pub fn build_detectors_with(profile: &Profile, method: ncc::Method) -> Result<Vec<ZoneDetector>> {
     let mut out = Vec::new();
     for t in profile.triggers().filter(|t| t.is_detectable()) {
         let zone = t.zone.expect("is_detectable");
         let tpl_path = profile.resolve_path(t.def.template.as_ref().expect("is_detectable"));
         let tpl = ncc::rescale(&load_gray(&tpl_path)?, zone.scale);
         let inner: Box<dyn Detector> = match t.def.kind {
-            TriggerKind::Alert => Box::new(ncc::NccDetector::new(&t.def.id, tpl)),
+            TriggerKind::Alert => {
+                Box::new(ncc::NccDetector::new(&t.def.id, tpl).with_method(method))
+            }
             TriggerKind::Buff => {
                 let fresh = match &zone.fresh_template {
                     Some(p) => ncc::rescale(&load_gray(&profile.resolve_path(p))?, zone.scale),
                     None => tpl.clone(),
                 };
-                Box::new(ncc::NccDetector::new(&t.def.id, tpl).with_curtain(fresh))
+                Box::new(ncc::NccDetector::new(&t.def.id, tpl).with_method(method).with_curtain(fresh))
             }
             TriggerKind::Skill => {
                 let mut d = skill::SkillDetector::new(&t.def.id, &tpl);

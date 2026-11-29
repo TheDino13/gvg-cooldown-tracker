@@ -29,6 +29,8 @@ class TriggerConfig:
     lockout_s: float
     actions: frozenset[str] = field(default_factory=lambda: frozenset({"gui"}))
     voice_line: str | None = None
+    kind: str = "manual"
+    timer_s: float | None = None
 
     @property
     def voice(self) -> bool:

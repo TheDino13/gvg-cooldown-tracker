@@ -29,30 +29,64 @@ pub enum GateResult {
     LockedOut,
 }
 
+/// Сколько секунд после расчётного конца баффа ещё держать локаут: иконка гаснет не мгновенно,
+/// у офицеров кадры расходятся на задержку сети и захвата, а шторка читается с точностью
+/// около 1/36 круга (плюс шум) — поэтому к 3 с добавляется 5 % отката.
+pub const BUFF_TAIL_S: f64 = 3.0;
+pub const BUFF_TAIL_FRAC: f64 = 0.05;
+
 /// Дебаунс + локаут одного триггера.
 #[derive(Debug, Clone)]
 pub struct TriggerGate {
     pub threshold: f32,
     pub min_frames: u32,
     pub lockout_s: f64,
+    /// Для баффа с известным откатом: локаут до расчётного конца баффа по шторке, а не на
+    /// `lockout_s` от момента события. Иначе при `lockout_s == timer_s` иконка, увиденная
+    /// чуть позже (другой офицер, задержка), под конец срабатывает второй раз — сквозной
+    /// прогон с тремя клиентами это показал.
+    pub buff_timer_s: Option<f64>,
     streak: u32,
-    last_fired: Option<f64>,
+    locked_until: Option<f64>,
 }
 
 impl TriggerGate {
     pub fn new(threshold: f32, min_frames: u32, lockout_s: f64) -> Self {
-        Self { threshold, min_frames: min_frames.max(1), lockout_s, streak: 0, last_fired: None }
+        Self { threshold, min_frames: min_frames.max(1), lockout_s, buff_timer_s: None, streak: 0, locked_until: None }
+    }
+
+    fn lock(&mut self, at: f64, elapsed_frac: Option<f32>) {
+        let until = match (self.buff_timer_s, elapsed_frac) {
+            (Some(t), Some(e)) => at + (1.0 - e.clamp(0.0, 1.0) as f64) * t + BUFF_TAIL_S + BUFF_TAIL_FRAC * t,
+            _ => at + self.lockout_s,
+        };
+        self.streak = 0;
+        // Локаут только продлевается: событие другого офицера с чуть иным чтением шторки не
+        // должно укоротить уже стоящий (так в сквозном прогоне бафф объявлялся второй раз).
+        self.locked_until = Some(self.locked_until.map_or(until, |u| u.max(until)));
     }
 
     pub fn from_def(d: &TriggerDef) -> Self {
-        Self::new(d.threshold, d.min_frames, d.lockout_s as f64)
+        // Детектор скилла сам выдаёт 1.0 ровно на одном кадре (переход «готово → откат»),
+        // поэтому дебаунс больше одного кадра его бы никогда не пропустил.
+        let min_frames = if d.kind == crate::config::TriggerKind::Skill { 1 } else { d.min_frames };
+        let mut g = Self::new(d.threshold, min_frames, d.lockout_s as f64);
+        if d.kind == crate::config::TriggerKind::Buff {
+            g.buff_timer_s = d.timer_s.map(f64::from);
+        }
+        g
     }
 
     pub fn is_locked(&self, at: f64) -> bool {
-        self.last_fired.is_some_and(|t| at - t < self.lockout_s)
+        self.locked_until.is_some_and(|u| at < u)
     }
 
     pub fn feed(&mut self, confidence: f32, at: f64) -> GateResult {
+        self.feed_with(confidence, at, None)
+    }
+
+    /// `elapsed_frac` — доля отката, прочитанная со шторки (только у баффов).
+    pub fn feed_with(&mut self, confidence: f32, at: f64, elapsed_frac: Option<f32>) -> GateResult {
         if confidence < self.threshold {
             self.streak = 0;
             return if confidence >= DOUBTFUL_FROM { GateResult::Doubtful } else { GateResult::Below };
@@ -62,8 +96,7 @@ impl TriggerGate {
         }
         self.streak += 1;
         if self.streak >= self.min_frames {
-            self.streak = 0;
-            self.last_fired = Some(at);
+            self.lock(at, elapsed_frac);
             GateResult::Fired
         } else {
             GateResult::Counting
@@ -73,13 +106,17 @@ impl TriggerGate {
     /// Событие пришло извне (ручная кнопка, другой офицер): включаем локаут,
     /// чтобы детектор этого ПК не дал второе событие на ту же иконку.
     pub fn note_external(&mut self, at: f64) {
-        self.streak = 0;
-        self.last_fired = Some(at);
+        self.lock(at, None);
+    }
+
+    /// То же для события другого офицера: у баффа в нём есть его чтение шторки.
+    pub fn note_external_with(&mut self, at: f64, elapsed_frac: Option<f32>) {
+        self.lock(at, elapsed_frac);
     }
 
     pub fn reset(&mut self) {
         self.streak = 0;
-        self.last_fired = None;
+        self.locked_until = None;
     }
 }
 
@@ -103,7 +140,7 @@ impl Pipeline {
 
     pub fn feed(&mut self, obs: &Observation) -> FeedOutput {
         let Some(gate) = self.gates.get_mut(&obs.trigger) else { return FeedOutput::default() };
-        match gate.feed(obs.confidence, obs.at) {
+        match gate.feed_with(obs.confidence, obs.at, obs.elapsed_frac) {
             GateResult::Fired => {
                 let mut e = Event::new(&obs.trigger, Source::Auto, obs.confidence, obs.at, &self.client_id);
                 e.elapsed_frac = obs.elapsed_frac;
@@ -125,7 +162,7 @@ impl Pipeline {
 
     pub fn note_remote(&mut self, e: &Event) {
         if let Some(g) = self.gates.get_mut(&e.trigger) {
-            g.note_external(e.observed_at);
+            g.note_external_with(e.observed_at, e.elapsed_frac);
         }
     }
 
@@ -169,6 +206,27 @@ mod tests {
         let mut g = TriggerGate::new(0.85, 1, 10.0);
         assert_eq!(g.feed(0.75, 0.0), GateResult::Doubtful);
         assert_eq!(g.feed(0.5, 0.0), GateResult::Below);
+    }
+
+    #[test]
+    fn buff_lockout_follows_curtain() {
+        let mut g = TriggerGate::new(0.85, 1, 45.0);
+        g.buff_timer_s = Some(45.0);
+        // Другой офицер увидел бафф свежим: держим до конца баффа + хвост, а не 45 с ровно.
+        g.note_external_with(100.0, Some(0.0));
+        assert_eq!(g.feed_with(0.95, 149.0, Some(0.98)), GateResult::LockedOut);
+        assert_eq!(g.feed_with(0.95, 150.5, Some(0.0)), GateResult::Fired);
+        // Событие под самый конец баффа не глушит следующий бафф на 45 с.
+        let mut g2 = TriggerGate::new(0.85, 1, 45.0);
+        g2.buff_timer_s = Some(45.0);
+        g2.note_external_with(200.0, Some(1.0));
+        assert_eq!(g2.feed_with(0.95, 210.0, Some(0.0)), GateResult::Fired);
+        // Чужое событие с более поздним чтением шторки не укорачивает свой локаут.
+        let mut g3 = TriggerGate::new(0.85, 1, 90.0);
+        g3.buff_timer_s = Some(90.0);
+        assert_eq!(g3.feed_with(0.95, 0.0, Some(0.40)), GateResult::Fired);
+        g3.note_external_with(0.0, Some(0.45));
+        assert_eq!(g3.feed_with(0.95, 54.0, Some(1.0)), GateResult::LockedOut);
     }
 
     #[test]

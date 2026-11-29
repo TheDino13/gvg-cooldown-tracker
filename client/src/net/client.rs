@@ -110,10 +110,14 @@ async fn session(
                 }
                 ServerMsg::PackUpdated { version } => { let _ = bus.send(BusMsg::PackUpdated { version }); }
                 ServerMsg::Rejected { event_id, reason } => tracing::debug!("событие {event_id} отклонено: {reason}"),
-                ServerMsg::Pong | ServerMsg::AuthOk { .. } | ServerMsg::AuthError { .. } => {}
+                ServerMsg::Error { reason } => tracing::warn!("сервер не принял сообщение: {reason}"),
+                ServerMsg::Pong | ServerMsg::AuthOk { .. } | ServerMsg::AuthError { .. } | ServerMsg::Unknown => {}
             },
             _ = ping.tick() => {
                 tx.send(Message::text(serde_json::to_string(&ClientMsg::Ping)?)).await?;
+                // Повтор статуса: окно/консоль подписываются на шину после старта и могли
+                // пропустить первое «подключено» (сквозной прогон это поймал).
+                let _ = bus.send(BusMsg::Server { connected: true, session_active: *session_active_out });
             }
         }
     }
