@@ -26,6 +26,22 @@ log = logging.getLogger(__name__)
 MAX_EVENT_AGE_S = 30.0
 
 
+# Бафф держится в локауте до конца шторки плюс хвост (кадры офицеров расходятся на задержку).
+BUFF_TAIL_S = 3.0
+# ...плюс 5 % отката: шторка читается с точностью около 1/36 круга.
+BUFF_TAIL_FRAC = 0.05
+
+
+def lockout_for(trigger, event) -> float:
+    """Локаут по гильдии. Для баффа с известным откатом — до конца шторки, а не ``lockout_s``
+    от первого события: иначе офицер, у которого кадр отстаёт на секунду, под конец баффа
+    объявляет его второй раз (видно в e2e/run_e2e.py). Так же сделано в FrostBloom."""
+    elapsed = getattr(event, "elapsed_frac", None)
+    if trigger.kind == "buff" and trigger.timer_s and elapsed is not None:
+        return (1.0 - min(max(elapsed, 0.0), 1.0)) * trigger.timer_s + BUFF_TAIL_S + BUFF_TAIL_FRAC * trigger.timer_s
+    return trigger.lockout_s
+
+
 class Outcome(enum.Enum):
     ACCEPTED = "accepted"
     DUPLICATE = "duplicate"
@@ -64,7 +80,7 @@ class TrackerService:
         if trigger is None:
             return Result(Outcome.UNKNOWN_TRIGGER)
 
-        if not await dedup.claim(self.redis, guild_id, event.trigger, trigger.lockout_s, str(event.event_id)):
+        if not await dedup.claim(self.redis, guild_id, event.trigger, lockout_for(trigger, event), str(event.event_id)):
             return Result(Outcome.DUPLICATE)
 
         voiced = False

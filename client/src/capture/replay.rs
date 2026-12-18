@@ -40,3 +40,29 @@ impl FrameSource for DirSource {
         Ok(Some(Frame { image, captured_at }))
     }
 }
+
+/// Та же папка кадров, но в реальном времени: кадр раз в `1/fps` секунды, время кадра — сейчас.
+/// Для `--replay <папка> --live`: запись GvG идёт через весь рантайм и сеть, как живой захват,
+/// и сервер видит свежие события (иначе отрезал бы их как устаревшие).
+pub struct PacedSource {
+    inner: DirSource,
+    interval: std::time::Duration,
+    next_tick: std::time::Instant,
+}
+
+impl PacedSource {
+    pub fn new(inner: DirSource, fps: f64) -> Self {
+        Self { inner, interval: std::time::Duration::from_secs_f64(1.0 / fps.max(0.1)), next_tick: std::time::Instant::now() }
+    }
+}
+
+impl FrameSource for PacedSource {
+    fn next_frame(&mut self) -> Result<Option<Frame>> {
+        let now = std::time::Instant::now();
+        if self.next_tick > now {
+            std::thread::sleep(self.next_tick - now);
+        }
+        self.next_tick += self.interval;
+        Ok(self.inner.next_frame()?.map(|f| Frame { image: f.image, captured_at: crate::now_s() }))
+    }
+}

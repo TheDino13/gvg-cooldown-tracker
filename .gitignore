@@ -8,3 +8,5 @@ __pycache__/
 
 # скриншоты датасета не в гит
 data/
+target-e2e/
+dataset/
