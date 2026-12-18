@@ -39,13 +39,20 @@ struct Args {
     /// С --live выходит через 3 с после последнего кадра.
     #[arg(long)]
     headless: bool,
+    #[arg(long, hide = true)]
+    overlay_child: bool,
 }
 
 fn main() -> Result<()> {
+    let args = Args::parse();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_writer(std::io::stderr)
         .init();
-    let args = Args::parse();
+
+    if args.overlay_child {
+        return run_overlay_child();
+    }
 
     if let Some(path) = &args.score {
         let profile = Profile::load(&args.profile.clone().context("для --score нужен --profile")?)?;
@@ -116,10 +123,20 @@ fn main() -> Result<()> {
     run_ui(profile, handle, widget, widget_path)
 }
 
+#[cfg(feature = "gui")]
+fn run_overlay_child() -> Result<()> {
+    gvg_tracker::gui::overlay::child::run_child()
+}
+
+#[cfg(not(feature = "gui"))]
+fn run_overlay_child() -> Result<()> {
+    anyhow::bail!("overlay-процесс требует сборку с GUI")
+}
+
 fn load_widget(config: &std::path::Path) -> Result<(WidgetConfig, PathBuf)> {
     let path = config.with_file_name("widget.toml");
     let widget = WidgetConfig::load(&path)
-        .with_context(|| format!("настройки виджета {}", path.display()))?;
+        .with_context(|| format!("настройки главного окна {}", path.display()))?;
     Ok((widget, path))
 }
 
@@ -239,20 +256,26 @@ fn capture_source(_cfg: &ClientConfig) -> Option<Box<dyn gvg_tracker::capture::F
 
 #[cfg(feature = "gui")]
 fn run_ui(
-    profile: Profile,
+    mut profile: Profile,
     handle: gvg_tracker::runtime::Handle,
     widget: WidgetConfig,
     widget_path: PathBuf,
 ) -> Result<()> {
-    let hotkeys =
-        match gvg_tracker::hotkeys::Hotkeys::register_with_widget(&profile, &widget.edit_hotkey) {
-            Ok(h) => Some(h),
-            Err(e) => {
-                tracing::warn!("хоткеи не зарегистрированы: {e:#}");
-                None
-            }
-        };
-    gvg_tracker::gui::run(profile, handle, hotkeys, widget, widget_path)
+    if gvg_tracker::gui::migrate_legacy_widget(&mut profile, &widget_path)? {
+        tracing::info!("настройки overlay перенесены в layout.toml");
+    }
+    let overlay_hotkey = profile.layout.overlay.edit_hotkey.clone();
+    let hotkeys = match gvg_tracker::hotkeys::Hotkeys::register_with_overlay(
+        &profile,
+        &overlay_hotkey,
+    ) {
+        Ok(h) => Some(h),
+        Err(e) => {
+            tracing::warn!("хоткеи не зарегистрированы: {e:#}");
+            None
+        }
+    };
+    gvg_tracker::gui::run(profile, handle, hotkeys, widget)
 }
 
 #[cfg(not(feature = "gui"))]

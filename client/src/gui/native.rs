@@ -3,6 +3,7 @@
 
 use anyhow::Result;
 
+#[cfg(windows)]
 pub const OVERLAY_ALPHA: u8 = 225;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,6 +22,7 @@ impl MonitorGeometry {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowStatus {
     Applied,

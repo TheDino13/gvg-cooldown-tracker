@@ -12,13 +12,13 @@ use std::str::FromStr;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyAction {
     Fire(String),
-    ToggleWidgetEdit,
+    ToggleOverlayEdit,
 }
 
 pub struct Hotkeys {
     _manager: GlobalHotKeyManager,
     by_id: HashMap<u32, String>,
-    widget_edit_id: Option<u32>,
+    overlay_edit_id: Option<u32>,
 }
 
 /// "ctrl+alt+b" → формат global-hotkey ("ctrl+alt+KeyB").
@@ -39,35 +39,35 @@ pub fn normalize(s: &str) -> String {
 }
 
 impl Hotkeys {
-    /// Прежний вариант без хоткея виджета.
+    /// Прежний вариант без хоткея overlay.
     pub fn register(profile: &Profile) -> Result<Self> {
-        Self::register_with_widget(profile, "")
+        Self::register_with_overlay(profile, "")
     }
 
-    /// Регистрирует хоткеи триггеров и отдельный хоткей режима позиции виджета.
+    /// Регистрирует хоткеи триггеров и отдельный хоткей режима позиции overlay.
     /// Должно вызываться на главном потоке (на Windows хоткеи привязаны к циклу сообщений
-    /// потока, где создан менеджер). Пустой `widget_edit_hotkey` отключает эту регистрацию.
-    pub fn register_with_widget(profile: &Profile, widget_edit_hotkey: &str) -> Result<Self> {
+    /// потока, где создан менеджер). Пустой `overlay_edit_hotkey` отключает эту регистрацию.
+    pub fn register_with_overlay(profile: &Profile, overlay_edit_hotkey: &str) -> Result<Self> {
         let manager = GlobalHotKeyManager::new().context("менеджер хоткеев")?;
         let mut by_id = HashMap::new();
 
-        // Виджет регистрируем первым и независимо: конфликт одного игрового триггера
+        // Overlay регистрируем первым и независимо: конфликт одного игрового триггера
         // не должен отключать ни позиционирование, ни остальные рабочие хоткеи.
-        let widget_edit_id = if widget_edit_hotkey.trim().is_empty() {
+        let overlay_edit_id = if overlay_edit_hotkey.trim().is_empty() {
             None
         } else {
             let result: Result<HotKey> = (|| {
-                let hk = HotKey::from_str(&normalize(widget_edit_hotkey))
-                    .with_context(|| format!("хоткей виджета {widget_edit_hotkey}"))?;
+                let hk = HotKey::from_str(&normalize(overlay_edit_hotkey))
+                    .with_context(|| format!("хоткей overlay {overlay_edit_hotkey}"))?;
                 manager
                     .register(hk)
-                    .with_context(|| format!("хоткей виджета {widget_edit_hotkey} занят"))?;
+                    .with_context(|| format!("хоткей overlay {overlay_edit_hotkey} занят"))?;
                 Ok(hk)
             })();
             match result {
                 Ok(hk) => Some(hk.id()),
                 Err(e) => {
-                    tracing::warn!("хоткей виджета не зарегистрирован: {e:#}");
+                    tracing::warn!("хоткей overlay не зарегистрирован: {e:#}");
                     None
                 }
             }
@@ -93,7 +93,7 @@ impl Hotkeys {
         Ok(Self {
             _manager: manager,
             by_id,
-            widget_edit_id,
+            overlay_edit_id,
         })
     }
 
@@ -104,8 +104,8 @@ impl Hotkeys {
             if ev.state != HotKeyState::Pressed {
                 continue;
             }
-            if self.widget_edit_id == Some(ev.id) {
-                out.push(HotkeyAction::ToggleWidgetEdit);
+            if self.overlay_edit_id == Some(ev.id) {
+                out.push(HotkeyAction::ToggleOverlayEdit);
             } else if let Some(t) = self.by_id.get(&ev.id) {
                 out.push(HotkeyAction::Fire(t.clone()));
             }

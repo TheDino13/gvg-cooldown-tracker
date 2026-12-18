@@ -6,6 +6,6 @@ client_id = "pc-arseniy"
 profile_dir = "profiles/example"
 frame_interval_ms = 150
 
-# Необязательный виджет настраивается отдельно в widget.toml рядом с этим файлом.
-# Пример: widget.example.toml. По умолчанию виджет выключен, хоткей позиции/размера — ctrl+alt+w.
-# Renderer по умолчанию "glow"; для второго монитора можно выбрать "wgpu" в widget.toml.
+# Renderer и стартовая позиция главного окна настраиваются в widget.toml рядом с этим файлом.
+# Пример: widget.example.toml. Включение, hotkey и геометрия overlay — в [overlay] layout.toml
+# внутри profile_dir. По умолчанию overlay выключен, hotkey позиции/размера — ctrl+alt+w.

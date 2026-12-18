@@ -4,7 +4,7 @@ use super::ipc::OverlayIpc;
 use super::model::{ChipData, OverlaySnapshot, ToastData};
 use crate::config::{OverlayLayout, OverlayRect, TriggerCategory};
 use crate::gui::native::{self, MonitorGeometry, WindowStatus};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use eframe::egui;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -230,10 +230,7 @@ impl BlockRuntime {
         .sanitized(self.rect);
 
         let changed = if let Some((pending, since)) = self.pending {
-            if rect_close(actual, pending, monitor) {
-                self.pending = None;
-                rect_changed(actual, self.rect, monitor)
-            } else if now - since >= 1.0 {
+            if rect_close(actual, pending, monitor) || now - since >= 1.0 {
                 self.pending = None;
                 rect_changed(actual, self.rect, monitor)
             } else {
@@ -314,15 +311,19 @@ impl OverlayApp {
         let message = OverlayIpc::LayoutChanged(self.layout());
         let stdout = std::io::stdout();
         let mut output = stdout.lock();
-        if let Err(error) = serde_json::to_writer(&mut output, &message)
-            .and_then(|_| output.write_all(b"\n").map_err(Into::into))
-            .and_then(|_| output.flush().map_err(Into::into))
-        {
+        let result: Result<()> = (|| {
+            serde_json::to_writer(&mut output, &message)?;
+            output.write_all(b"\n")?;
+            output.flush()?;
+            Ok(())
+        })();
+        if let Err(error) = result {
             tracing::warn!("overlay layout IPC: {error}");
         }
     }
 
     fn replace_layout(&mut self, layout: OverlayLayout) {
+        let layout = layout.sanitized();
         self.enabled = layout.enabled;
         self.edit_hotkey = layout.edit_hotkey;
         self.chips.set_rect(layout.chips);
@@ -344,9 +345,20 @@ impl OverlayApp {
         loop {
             match self.rx.try_recv() {
                 Ok(OverlayIpc::Snapshot(snapshot)) => self.snapshot = snapshot,
-                Ok(OverlayIpc::SetEnabled(enabled)) => self.enabled = enabled,
+                Ok(OverlayIpc::SetEnabled(enabled)) => {
+                    self.enabled = enabled;
+                    if !enabled {
+                        self.set_editing(ctx, false);
+                    }
+                }
                 Ok(OverlayIpc::SetEditing(editing)) => self.set_editing(ctx, editing),
-                Ok(OverlayIpc::ReplaceLayout(layout)) => self.replace_layout(layout),
+                Ok(OverlayIpc::ReplaceLayout(layout)) => {
+                    let enabled = layout.enabled;
+                    self.replace_layout(layout);
+                    if !enabled {
+                        self.set_editing(ctx, false);
+                    }
+                }
                 Ok(OverlayIpc::LayoutChanged(_)) => {}
                 Ok(OverlayIpc::Error(error)) => tracing::warn!("overlay IPC: {error}"),
                 Ok(OverlayIpc::Shutdown) | Err(TryRecvError::Disconnected) => {
@@ -436,7 +448,7 @@ impl eframe::App for OverlayApp {
 
         if close_requested {
             self.enabled = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.set_editing(ctx, false);
             self.publish_layout();
         } else if layout_changed {
             self.publish_layout();
@@ -474,18 +486,21 @@ fn draw_block(
         block.dragging = false;
         block.end_resize();
     }
-    let mut result = BlockDraw {
+    let close_requested = ctx.input(|input| input.viewport().close_requested());
+    if close_requested {
+        ctx.send_viewport_cmd_to(block.kind.viewport_id(), egui::ViewportCommand::CancelClose);
+    }
+    let result = BlockDraw {
         layout_changed: ctx
             .input(|input| input.viewport().outer_rect)
             .is_some_and(|outer| block.sync_geometry(outer, now)),
-        close_requested: ctx.input(|input| input.viewport().close_requested()),
+        close_requested,
     };
     egui::CentralPanel::default()
         .frame(egui::Frame::none())
         .show(ctx, |ui| {
             draw_content(ctx, ui, block, snapshot, textures, editing);
         });
-    result.layout_changed |= false;
     result
 }
 
@@ -508,32 +523,37 @@ fn draw_content(
         draw_move_strip(ctx, ui, block, block_rect, scale);
     }
 
-    match block.kind {
-        BlockKind::Chips => {
-            for chip in &snapshot.chips {
-                draw_chip(ctx, ui, chip, block, textures, scale);
+    let kind = block.kind;
+    let scroll_id = match kind {
+        BlockKind::Chips => "overlay_chips_scroll",
+        BlockKind::Toasts => "overlay_toasts_scroll",
+    };
+    egui::ScrollArea::vertical()
+        .id_salt(scroll_id)
+        .auto_shrink([false, false])
+        .show(ui, |ui| match kind {
+            BlockKind::Chips => {
+                for chip in &snapshot.chips {
+                    draw_chip(ctx, ui, chip, textures, scale);
+                }
             }
-        }
-        BlockKind::Toasts => {
-            let now = crate::now_s();
-            for toast in snapshot
-                .toasts
-                .iter()
-                .filter(|toast| toast.expires_at > now)
-                .take(3)
-            {
-                draw_toast(ui, toast, scale);
+            BlockKind::Toasts => {
+                let now = crate::now_s();
+                for toast in snapshot
+                    .toasts
+                    .iter()
+                    .filter(|toast| toast.expires_at > now)
+                    .take(3)
+                {
+                    draw_toast(ui, toast, scale);
+                }
             }
-        }
-    }
+        });
 
     if editing {
-        ui.painter().rect_stroke(
-            block_rect,
-            6.0 * scale,
-            egui::Stroke::new(1.5, EDIT),
-        );
-        draw_resize_handle(ctx, ui, block, block_rect, scale);
+        ui.painter()
+            .rect_stroke(block_rect, 6.0 * scale, egui::Stroke::new(1.5_f32, EDIT));
+        draw_resize_handle(ui, block, block_rect, scale);
     }
 }
 
@@ -547,11 +567,8 @@ fn draw_move_strip(
     let height = 24.0 * scale;
     let strip = egui::Rect::from_min_size(block_rect.min, egui::vec2(block_rect.width(), height));
     let response = ui.interact(strip, ui.id().with("move"), egui::Sense::drag());
-    ui.painter().rect_filled(
-        strip,
-        4.0 * scale,
-        egui::Color32::from_rgb(55, 65, 80),
-    );
+    ui.painter()
+        .rect_filled(strip, 4.0 * scale, egui::Color32::from_rgb(55, 65, 80));
     ui.painter().text(
         strip.center(),
         egui::Align2::CENTER_CENTER,
@@ -573,7 +590,6 @@ fn draw_move_strip(
 }
 
 fn draw_resize_handle(
-    ctx: &egui::Context,
     ui: &mut egui::Ui,
     block: &mut BlockRuntime,
     block_rect: egui::Rect,
@@ -595,7 +611,11 @@ fn draw_resize_handle(
         block.finish_resize(crate::now_s());
     }
 
-    let color = if block.resizing { EDIT } else { egui::Color32::from_rgb(90, 105, 125) };
+    let color = if block.resizing {
+        EDIT
+    } else {
+        egui::Color32::from_rgb(90, 105, 125)
+    };
     ui.painter().rect_filled(rect, 4.0 * scale, color);
     let label = if block.resizing {
         let (_, size) = block.pixel_rect(block.preview_rect());
@@ -616,7 +636,6 @@ fn draw_chip(
     ctx: &egui::Context,
     ui: &mut egui::Ui,
     chip: &ChipData,
-    block: &BlockRuntime,
     textures: &mut TextureCache,
     scale: f32,
 ) {
@@ -631,7 +650,7 @@ fn draw_chip(
         .fill(DARK)
         .stroke(stroke)
         .rounding(6.0 * scale)
-        .inner_margin(egui::Margin::same(6.0 * scale as i8))
+        .inner_margin(egui::Margin::same(6.0 * scale))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 draw_icon(ctx, ui, chip, textures, color, scale);
@@ -639,24 +658,25 @@ fn draw_chip(
                 let label_width = (ui.available_width() - seconds_width - 6.0 * scale).max(20.0);
                 ui.add_sized(
                     [label_width, 24.0 * scale],
-                    egui::Label::new(
-                        egui::RichText::new(&chip.label).size(12.0 * scale),
-                    )
-                    .truncate(),
+                    egui::Label::new(egui::RichText::new(&chip.label).size(12.0 * scale))
+                        .truncate(),
                 );
                 ui.add_sized(
                     [seconds_width, 24.0 * scale],
                     egui::Label::new(
                         egui::RichText::new(format!("{:.0}", chip.remaining_s.ceil()))
                             .size(17.0 * scale)
-                            .color(if highlight { color.gamma_multiply(1.25) } else { color })
+                            .color(if highlight {
+                                color.gamma_multiply(1.25)
+                            } else {
+                                color
+                            })
                             .strong(),
                     ),
                 );
             });
         });
     ui.add_space(4.0 * scale);
-    let _ = block;
 }
 
 fn draw_icon(
@@ -673,10 +693,7 @@ fn draw_icon(
             .entry(path.clone())
             .or_insert_with(|| load_texture(ctx, path));
         if let Some(texture) = texture {
-            ui.add(
-                egui::Image::new((texture.id(), texture.size_vec2()))
-                    .fit_to_exact_size(size),
-            );
+            ui.add(egui::Image::new((texture.id(), texture.size_vec2())).fit_to_exact_size(size));
             return;
         }
     }
@@ -701,11 +718,7 @@ fn load_texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle>
                 [width as usize, height as usize],
                 rgba.as_raw(),
             );
-            Some(ctx.load_texture(
-                path.to_string_lossy(),
-                image,
-                egui::TextureOptions::LINEAR,
-            ))
+            Some(ctx.load_texture(path.to_string_lossy(), image, egui::TextureOptions::LINEAR))
         }
         Err(error) => {
             tracing::warn!("overlay icon {}: {error}", path.display());
@@ -720,13 +733,10 @@ fn draw_toast(ui: &mut egui::Ui, toast: &ToastData, scale: f32) {
         .fill(DARK)
         .stroke(egui::Stroke::new(1.0 * scale, color))
         .rounding(6.0 * scale)
-        .inner_margin(egui::Margin::same(7.0 * scale as i8))
+        .inner_margin(egui::Margin::same(7.0 * scale))
         .show(ui, |ui| {
             ui.add(
-                egui::Label::new(
-                    egui::RichText::new(&toast.text).size(12.0 * scale),
-                )
-                .truncate(),
+                egui::Label::new(egui::RichText::new(&toast.text).size(12.0 * scale)).truncate(),
             );
         });
     ui.add_space(4.0 * scale);
@@ -758,7 +768,8 @@ pub fn run_child() -> Result<()> {
                             }
                         }
                         Err(error) => {
-                            let _ = tx.send(OverlayIpc::Error(format!("overlay IPC JSON: {error}")));
+                            let _ =
+                                tx.send(OverlayIpc::Error(format!("overlay IPC JSON: {error}")));
                         }
                     },
                     Err(error) => {
@@ -777,10 +788,116 @@ pub fn run_child() -> Result<()> {
         viewport: app.chips.builder(false, false),
         ..Default::default()
     };
-    eframe::run_native(
-        &title,
-        options,
-        Box::new(move |_cc| Ok(Box::new(app))),
-    )
-    .map_err(|error| anyhow::anyhow!(error.to_string()))
+    eframe::run_native(&title, options, Box::new(move |_cc| Ok(Box::new(app))))
+        .map_err(|error| anyhow::anyhow!(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(width: f32, height: f32) -> MonitorGeometry {
+        MonitorGeometry {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+            pixels_per_point: 1.0,
+        }
+    }
+
+    fn block(kind: BlockKind, rect: OverlayRect, monitor: MonitorGeometry) -> BlockRuntime {
+        let mut block = BlockRuntime::new(kind, rect);
+        block.monitor = monitor;
+        block
+    }
+
+    fn assert_rect_close(actual: OverlayRect, expected: OverlayRect) {
+        assert!((actual.x - expected.x).abs() < 0.0001);
+        assert!((actual.y - expected.y).abs() < 0.0001);
+        assert!((actual.w - expected.w).abs() < 0.0001);
+        assert!((actual.h - expected.h).abs() < 0.0001);
+    }
+
+    #[test]
+    fn normalized_rects_map_to_1080p_and_786p() {
+        let layout = OverlayLayout::default();
+        for (width, height) in [(1920.0, 1080.0), (1385.0, 786.0)] {
+            let chips = block(BlockKind::Chips, layout.chips, monitor(width, height));
+            let (position, size) = chips.pixel_rect(layout.chips);
+            assert!((position.x - layout.chips.x * width).abs() < 0.001);
+            assert!((position.y - layout.chips.y * height).abs() < 0.001);
+            assert!((size.x - layout.chips.w * width).abs() < 0.001);
+            assert!((size.y - layout.chips.h * height).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn normal_mode_is_click_through_and_edit_mode_accepts_mouse() {
+        let block = block(
+            BlockKind::Chips,
+            OverlayLayout::default().chips,
+            monitor(1920.0, 1080.0),
+        );
+        let normal = block.builder(false, true);
+        assert_eq!(normal.mouse_passthrough, Some(true));
+        assert_eq!(normal.window_level, Some(egui::WindowLevel::AlwaysOnTop));
+        assert_eq!(normal.resizable, Some(false));
+        let editing = block.builder(true, true);
+        assert_eq!(editing.mouse_passthrough, Some(false));
+        assert_eq!(editing.resizable, Some(false));
+    }
+
+    #[test]
+    fn resize_is_applied_only_after_release() {
+        let origin = OverlayLayout::default().chips;
+        let mut block = block(BlockKind::Chips, origin, monitor(1920.0, 1080.0));
+        block.begin_resize();
+        block.preview_resize(egui::vec2(96.0, 54.0));
+        let preview = block.preview_rect();
+        assert_eq!(block.rect, origin);
+        assert!(block.pending.is_none());
+
+        block.finish_resize(10.0);
+        assert_eq!(block.rect, origin);
+        let (pending, since) = block.pending.unwrap();
+        assert_eq!(since, 10.0);
+        assert_rect_close(pending, preview);
+
+        let (position, size) = block.pixel_rect(preview);
+        let outer = egui::Rect::from_min_size(position, size);
+        assert!(block.sync_geometry(outer, 10.1));
+        assert!(block.pending.is_none());
+        assert_rect_close(block.rect, preview);
+    }
+
+    #[test]
+    fn click_without_drag_does_not_schedule_resize() {
+        let mut block = block(
+            BlockKind::Toasts,
+            OverlayLayout::default().toasts,
+            monitor(1385.0, 786.0),
+        );
+        block.begin_resize();
+        block.finish_resize(10.0);
+        assert!(block.pending.is_none());
+        assert!(!block.resizing);
+    }
+
+    #[test]
+    fn chips_and_toasts_keep_independent_layouts() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut app = OverlayApp::new(rx);
+        let layout = OverlayLayout {
+            enabled: true,
+            chips: OverlayRect::new(0.1, 0.2, 0.3, 0.4),
+            toasts: OverlayRect::new(0.5, 0.6, 0.2, 0.1),
+            ..OverlayLayout::default()
+        };
+        app.replace_layout(layout.clone());
+        assert!(app.enabled);
+        assert_eq!(app.chips.rect, layout.chips);
+        assert_eq!(app.toasts.rect, layout.toasts);
+        assert_ne!(app.chips.rect, app.toasts.rect);
+    }
 }

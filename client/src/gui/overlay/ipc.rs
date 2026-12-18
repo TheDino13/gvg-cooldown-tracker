@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum OverlayIpc {
     Snapshot(OverlaySnapshot),
@@ -57,15 +57,14 @@ impl OverlayProcess {
 
         let writer_snapshot = Arc::clone(&snapshot);
         let writer_events = event_tx.clone();
-        let writer = std::thread::Builder::new()
+        let writer = match std::thread::Builder::new()
             .name("overlay-ipc-writer".into())
             .spawn(move || {
                 let mut output = BufWriter::new(stdin);
                 loop {
-                    let mut shutdown = false;
                     match command_rx.recv_timeout(Duration::from_millis(50)) {
                         Ok(message) => {
-                            shutdown = matches!(&message, OverlayIpc::Shutdown);
+                            let shutdown = matches!(&message, OverlayIpc::Shutdown);
                             if let Err(error) = write_message(&mut output, &message) {
                                 let _ = writer_events.send(OverlayIpc::Error(format!(
                                     "overlay IPC write: {error:#}"
@@ -80,7 +79,10 @@ impl OverlayProcess {
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
 
-                    let snapshot = writer_snapshot.lock().unwrap().take();
+                    let snapshot = match writer_snapshot.lock() {
+                        Ok(mut slot) => slot.take(),
+                        Err(_) => None,
+                    };
                     if let Some(snapshot) = snapshot {
                         if let Err(error) =
                             write_message(&mut output, &OverlayIpc::Snapshot(snapshot))
@@ -92,10 +94,16 @@ impl OverlayProcess {
                         }
                     }
                 }
-            })
-            .context("поток записи overlay IPC")?;
+            }) {
+            Ok(writer) => writer,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error).context("поток записи overlay IPC");
+            }
+        };
 
-        let reader = std::thread::Builder::new()
+        let reader = match std::thread::Builder::new()
             .name("overlay-ipc-reader".into())
             .spawn(move || {
                 for line in BufReader::new(stdout).lines() {
@@ -108,42 +116,47 @@ impl OverlayProcess {
                                 }
                             }
                             Err(error) => {
-                                let _ = event_tx.send(OverlayIpc::Error(format!(
-                                    "overlay IPC JSON: {error}"
-                                )));
+                                let _ = event_tx
+                                    .send(OverlayIpc::Error(format!("overlay IPC JSON: {error}")));
                             }
                         },
                         Err(error) => {
-                            let _ = event_tx.send(OverlayIpc::Error(format!(
-                                "overlay IPC read: {error}"
-                            )));
+                            let _ = event_tx
+                                .send(OverlayIpc::Error(format!("overlay IPC read: {error}")));
                             break;
                         }
                     }
                 }
-            })
-            .context("поток чтения overlay IPC")?;
+            }) {
+            Ok(reader) => reader,
+            Err(error) => {
+                let _ = command_tx.send(OverlayIpc::Shutdown);
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = writer.join();
+                return Err(error).context("поток чтения overlay IPC");
+            }
+        };
 
-        command_tx
+        let process = Self {
+            child,
+            command_tx,
+            writer: Some(writer),
+            reader: Some(reader),
+        };
+        let handle = OverlayHandle {
+            command_tx: process.command_tx.clone(),
+            event_rx,
+            snapshot,
+        };
+        process
+            .command_tx
             .send(OverlayIpc::ReplaceLayout(initial_layout))
             .context("первичная раскладка overlay")?;
-        let handle_tx = command_tx.clone();
-        Ok((
-            Self {
-                child,
-                command_tx,
-                writer: Some(writer),
-                reader: Some(reader),
-            },
-            OverlayHandle {
-                command_tx: handle_tx,
-                event_rx,
-                snapshot,
-            },
-        ))
+        Ok((process, handle))
     }
 
-    pub fn shutdown(mut self) {
+    fn shutdown_inner(&mut self) {
         let _ = self.command_tx.send(OverlayIpc::Shutdown);
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
@@ -157,7 +170,11 @@ impl OverlayProcess {
                     let _ = self.child.wait();
                     break;
                 }
-                Err(_) => break,
+                Err(_) => {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    break;
+                }
             }
         }
         if let Some(writer) = self.writer.take() {
@@ -166,6 +183,12 @@ impl OverlayProcess {
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
+    }
+}
+
+impl Drop for OverlayProcess {
+    fn drop(&mut self) {
+        self.shutdown_inner();
     }
 }
 
@@ -186,20 +209,33 @@ mod tests {
             OverlayIpc::SetEnabled(true),
             OverlayIpc::SetEditing(false),
             OverlayIpc::ReplaceLayout(OverlayLayout::default()),
+            OverlayIpc::LayoutChanged(OverlayLayout::default()),
             OverlayIpc::Snapshot(OverlaySnapshot::default()),
+            OverlayIpc::Error("test".into()),
             OverlayIpc::Shutdown,
         ];
         for message in messages {
             let json = serde_json::to_string(&message).unwrap();
-                let decoded: OverlayIpc = serde_json::from_str(&json).unwrap();
-            match (message, decoded) {
-                (OverlayIpc::SetEnabled(a), OverlayIpc::SetEnabled(b)) => assert_eq!(a, b),
-                (OverlayIpc::SetEditing(a), OverlayIpc::SetEditing(b)) => assert_eq!(a, b),
-                (OverlayIpc::ReplaceLayout(a), OverlayIpc::ReplaceLayout(b)) => assert_eq!(a, b),
-                (OverlayIpc::Snapshot(a), OverlayIpc::Snapshot(b)) => assert_eq!(a, b),
-                (OverlayIpc::Shutdown, OverlayIpc::Shutdown) => {}
-                (a, b) => panic!("IPC mismatch: {a:?} != {b:?}"),
-            }
+            let decoded: OverlayIpc = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded, message);
         }
+    }
+
+    #[test]
+    fn writer_emits_one_json_object_per_line() {
+        let messages = [
+            OverlayIpc::SetEnabled(true),
+            OverlayIpc::Snapshot(OverlaySnapshot::default()),
+            OverlayIpc::Shutdown,
+        ];
+        let mut bytes = Vec::new();
+        for message in &messages {
+            write_message(&mut bytes, message).unwrap();
+        }
+        let decoded: Vec<_> = BufReader::new(bytes.as_slice())
+            .lines()
+            .map(|line| serde_json::from_str::<OverlayIpc>(&line.unwrap()).unwrap())
+            .collect();
+        assert_eq!(decoded, messages);
     }
 }
