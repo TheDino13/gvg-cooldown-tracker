@@ -1,6 +1,10 @@
 client/target/
 client/client.toml
+client/widget.toml
 client/profiles/*/captures/
 __pycache__/
 *.egg-info/
 .venv/
+
+# скриншоты датасета не в гит
+data/

@@ -1,5 +1,5 @@
 //! Глобальные хоткеи (`global-hotkey`): работают, когда фокус в игре.
-//! Хоткеи только сигналят боту и ничего не отправляют в игру.
+//! Хоткеи только сигналят боту и управляют собственным GUI; ничего не отправляют в игру.
 //! Брать сочетания, которых нет в игровых биндах (Ctrl+Alt+…).
 
 use crate::config::Profile;
@@ -9,9 +9,16 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use std::collections::HashMap;
 use std::str::FromStr;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HotkeyAction {
+    Fire(String),
+    ToggleWidgetEdit,
+}
+
 pub struct Hotkeys {
     _manager: GlobalHotKeyManager,
     by_id: HashMap<u32, String>,
+    widget_edit_id: Option<u32>,
 }
 
 /// "ctrl+alt+b" → формат global-hotkey ("ctrl+alt+KeyB").
@@ -32,28 +39,75 @@ pub fn normalize(s: &str) -> String {
 }
 
 impl Hotkeys {
-    /// Регистрирует хоткеи всех триггеров профиля. Должно вызываться на главном потоке
-    /// (на Windows хоткеи привязаны к циклу сообщений потока, где создан менеджер).
+    /// Прежний вариант без хоткея виджета.
     pub fn register(profile: &Profile) -> Result<Self> {
-        let manager = GlobalHotKeyManager::new().context("менеджер хоткеев")?;
-        let mut by_id = HashMap::new();
-        for t in &profile.pack.triggers {
-            let Some(spec) = &t.hotkey else { continue };
-            let hk = HotKey::from_str(&normalize(spec)).with_context(|| format!("хоткей {spec} у {}", t.id))?;
-            manager.register(hk).with_context(|| format!("хоткей {spec} занят"))?;
-            by_id.insert(hk.id(), t.id.clone());
-        }
-        Ok(Self { _manager: manager, by_id })
+        Self::register_with_widget(profile, "")
     }
 
-    /// Нажатые с прошлого опроса хоткеи → id триггеров. Вызывается из кадра GUI.
-    pub fn poll(&self) -> Vec<String> {
+    /// Регистрирует хоткеи триггеров и отдельный хоткей режима позиции виджета.
+    /// Должно вызываться на главном потоке (на Windows хоткеи привязаны к циклу сообщений
+    /// потока, где создан менеджер). Пустой `widget_edit_hotkey` отключает эту регистрацию.
+    pub fn register_with_widget(profile: &Profile, widget_edit_hotkey: &str) -> Result<Self> {
+        let manager = GlobalHotKeyManager::new().context("менеджер хоткеев")?;
+        let mut by_id = HashMap::new();
+
+        // Виджет регистрируем первым и независимо: конфликт одного игрового триггера
+        // не должен отключать ни позиционирование, ни остальные рабочие хоткеи.
+        let widget_edit_id = if widget_edit_hotkey.trim().is_empty() {
+            None
+        } else {
+            let result: Result<HotKey> = (|| {
+                let hk = HotKey::from_str(&normalize(widget_edit_hotkey))
+                    .with_context(|| format!("хоткей виджета {widget_edit_hotkey}"))?;
+                manager
+                    .register(hk)
+                    .with_context(|| format!("хоткей виджета {widget_edit_hotkey} занят"))?;
+                Ok(hk)
+            })();
+            match result {
+                Ok(hk) => Some(hk.id()),
+                Err(e) => {
+                    tracing::warn!("хоткей виджета не зарегистрирован: {e:#}");
+                    None
+                }
+            }
+        };
+
+        for t in &profile.pack.triggers {
+            let Some(spec) = &t.hotkey else { continue };
+            let result: Result<HotKey> = (|| {
+                let hk = HotKey::from_str(&normalize(spec))
+                    .with_context(|| format!("хоткей {spec} у {}", t.id))?;
+                manager
+                    .register(hk)
+                    .with_context(|| format!("хоткей {spec} занят"))?;
+                Ok(hk)
+            })();
+            match result {
+                Ok(hk) => {
+                    by_id.insert(hk.id(), t.id.clone());
+                }
+                Err(e) => tracing::warn!("хоткей триггера {} не зарегистрирован: {e:#}", t.id),
+            }
+        }
+        Ok(Self {
+            _manager: manager,
+            by_id,
+            widget_edit_id,
+        })
+    }
+
+    /// Нажатые с прошлого опроса хоткеи → действия. Вызывается из кадра GUI.
+    pub fn poll(&self) -> Vec<HotkeyAction> {
         let mut out = Vec::new();
         while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
-            if ev.state == HotKeyState::Pressed {
-                if let Some(t) = self.by_id.get(&ev.id) {
-                    out.push(t.clone());
-                }
+            if ev.state != HotKeyState::Pressed {
+                continue;
+            }
+            if self.widget_edit_id == Some(ev.id) {
+                out.push(HotkeyAction::ToggleWidgetEdit);
+            } else if let Some(t) = self.by_id.get(&ev.id) {
+                out.push(HotkeyAction::Fire(t.clone()));
             }
         }
         out
@@ -68,6 +122,7 @@ mod tests {
     fn normalizes_doc_style() {
         assert_eq!(normalize("ctrl+alt+b"), "ctrl+alt+KeyB");
         assert_eq!(normalize("Ctrl+Alt+1"), "Ctrl+Alt+Digit1");
+        assert_eq!(normalize("ctrl+alt+w"), "ctrl+alt+KeyW");
         assert!(HotKey::from_str(&normalize("ctrl+alt+b")).is_ok());
     }
 }

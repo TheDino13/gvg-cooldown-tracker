@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use gvg_tracker::config::{ClientConfig, Profile};
+use gvg_tracker::config::{ClientConfig, Profile, WidgetConfig};
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
@@ -26,11 +26,16 @@ struct Args {
 }
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
     let args = Args::parse();
 
     if let Some(frames) = &args.replay {
-        let dir = args.profile.clone().context("для --replay нужен --profile")?;
+        let dir = args
+            .profile
+            .clone()
+            .context("для --replay нужен --profile")?;
         let profile = Profile::load(&dir)?;
         let r = gvg_tracker::replay::run(&profile, frames, args.fps)?;
         println!("кадров: {}, событий: {}", r.frames, r.fired.len());
@@ -48,12 +53,20 @@ fn main() -> Result<()> {
         std::process::exit(if r.is_clean() { 0 } else { 1 });
     }
 
-    let cfg = ClientConfig::load(&args.config).with_context(|| format!("настройки {}", args.config.display()))?;
+    let cfg = ClientConfig::load(&args.config)
+        .with_context(|| format!("настройки {}", args.config.display()))?;
     let profile = Profile::load(args.profile.as_ref().unwrap_or(&cfg.profile_dir))?;
+    let widget_path = args.config.with_file_name("widget.toml");
+    let widget = WidgetConfig::load(&widget_path)
+        .with_context(|| format!("настройки виджета {}", widget_path.display()))?;
     let rt = tokio::runtime::Runtime::new()?;
-    let source = if args.no_capture { None } else { capture_source(&cfg) };
+    let source = if args.no_capture {
+        None
+    } else {
+        capture_source(&cfg)
+    };
     let handle = gvg_tracker::runtime::start(&rt, cfg, profile.clone(), source)?;
-    run_ui(profile, handle)
+    run_ui(profile, handle, widget, widget_path)
 }
 
 #[cfg(windows)]
@@ -75,18 +88,29 @@ fn capture_source(_cfg: &ClientConfig) -> Option<Box<dyn gvg_tracker::capture::F
 }
 
 #[cfg(feature = "gui")]
-fn run_ui(profile: Profile, handle: gvg_tracker::runtime::Handle) -> Result<()> {
-    let hotkeys = match gvg_tracker::hotkeys::Hotkeys::register(&profile) {
-        Ok(h) => Some(h),
-        Err(e) => {
-            tracing::warn!("хоткеи не зарегистрированы: {e:#}");
-            None
-        }
-    };
-    gvg_tracker::gui::run(profile, handle, hotkeys).map_err(|e| anyhow::anyhow!("{e}"))
+fn run_ui(
+    profile: Profile,
+    handle: gvg_tracker::runtime::Handle,
+    widget: WidgetConfig,
+    widget_path: PathBuf,
+) -> Result<()> {
+    let hotkeys =
+        match gvg_tracker::hotkeys::Hotkeys::register_with_widget(&profile, &widget.edit_hotkey) {
+            Ok(h) => Some(h),
+            Err(e) => {
+                tracing::warn!("хоткеи не зарегистрированы: {e:#}");
+                None
+            }
+        };
+    gvg_tracker::gui::run(profile, handle, hotkeys, widget, widget_path)
 }
 
 #[cfg(not(feature = "gui"))]
-fn run_ui(_profile: Profile, _handle: gvg_tracker::runtime::Handle) -> Result<()> {
+fn run_ui(
+    _profile: Profile,
+    _handle: gvg_tracker::runtime::Handle,
+    _widget: WidgetConfig,
+    _widget_path: PathBuf,
+) -> Result<()> {
     anyhow::bail!("собрано без GUI (--no-default-features)")
 }

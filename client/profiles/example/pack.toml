@@ -1,84 +1,123 @@
 # Общий пак гильдии: эталоны и настройки триггеров. Один на гильдию, раздаётся с сервера.
-# Эталоны (PNG в templates/) — это датасет, в каркас не входят: их снимают калибровкой.
+# Эталоны снимаются из скриншотов GvG (data/): фразы — постоянная часть строки после имени,
+# иконки — из ряда под boss-баром.
 
 [pack]
 version = 1
-name = "example"
+name = "gvg-w3"
+
+# --- Алерты (золотая плашка вверху по центру; имя в начале строки сдвигает текст,
+#     поэтому зона покрывает всю строку, а эталон — только постоянный «хвост») ---
 
 [[trigger]]
-id = "boss_spawn"
-kind = "alert"            # alert | buff | skill | manual
-label = "Босс"
-template = "templates/boss_spawn.png"
+id = "city_protection"
+kind = "alert"
+label = "City protection"
+short_label = "City protection"
+icon = "templates/icon_city_protection.png"
+category = "city_protection"
+long_cooldown = true
+show_last_s = 10
+template = "templates/alert_city_protection.png"
 threshold = 0.85
-min_frames = 2            # сколько кадров подряд до срабатывания
-lockout_s = 120           # не срабатывать повторно столько секунд
+min_frames = 2
+lockout_s = 25
+timer_s = 20
 actions = ["voice", "gui"]
-voice_line = "boss"       # id строки из Custom Voice Lines
-hotkey = "ctrl+alt+b"     # ручной запуск того же события
+voice_line = "city_protection"
+hotkey = "ctrl+alt+1"
 
 [[trigger]]
-id = "enemy_heal_cut"
-kind = "buff"
-label = "Heal cut"
-template = "templates/heal_cut.png"
-threshold = 0.85
-min_frames = 3
-lockout_s = 45
-timer_s = 45              # TODO: уточнить откат (открытый вопрос)
-actions = ["gui"]
-
-[[trigger]]
-id = "enemy_double_damage"
-kind = "buff"
-label = "Double damage"
-template = "templates/double_damage.png"
-threshold = 0.85
-min_frames = 3
-lockout_s = 60
-timer_s = 60              # TODO: уточнить откат (открытый вопрос)
-actions = ["gui"]
-
-[[trigger]]
-id = "city_shield"
-kind = "buff"
-label = "Защита города"
-template = "templates/city_shield.png"
-threshold = 0.85
-min_frames = 3
-lockout_s = 90
-timer_s = 90              # TODO: уточнить откат (открытый вопрос)
-actions = ["gui"]
-
-[[trigger]]
-id = "enemy_used_x"
-kind = "alert"            # «Имя использовал X»: эталон только с постоянной части
-label = "Враг: X"
-template = "templates/used_x.png"
+id = "zeal"
+kind = "alert"
+label = "Zeal / morale boost"
+short_label = "Zeal"
+category = "morale"
+template = "templates/alert_zeal.png"   # «boosts entire faction's Morale.» — общее для обоих вариантов
 threshold = 0.85
 min_frames = 2
 lockout_s = 30
-timer_s = 30
 actions = ["voice", "gui"]
-voice_line = "enemy_x"
-hotkey = "ctrl+alt+x"
+voice_line = "zeal"
+hotkey = "ctrl+alt+2"
 
 [[trigger]]
-id = "my_skill_1"
-kind = "skill"
-label = "Мой скилл 1"
-template = "templates/my_skill_1_ready.png"
-threshold = 0.80          # для skill: доля яркости от эталона «готово»
-min_frames = 1
-lockout_s = 5
-timer_s = 20
-actions = ["gui"]
+id = "desperate_surge"
+kind = "alert"
+label = "Desperate Surge (heal cut 60% / 15s)"
+short_label = "Desperate Surge"
+category = "heal_cut"
+template = "templates/alert_desperate_surge.png"
+threshold = 0.85
+min_frames = 2
+lockout_s = 20
+timer_s = 15
+actions = ["voice", "gui"]
+voice_line = "heal_cut"
+hotkey = "ctrl+alt+3"
 
 [[trigger]]
-id = "regroup"
-kind = "manual"           # только кнопка и хоткей
-label = "Сбор"
-lockout_s = 10
+id = "hair_pulling"
+kind = "alert"
+label = "Double damage on Goose"
+short_label = "Double damage: Goose"
+category = "double_damage"
+template = "templates/alert_hair_pulling.png"
+threshold = 0.85
+min_frames = 2
+lockout_s = 15
+timer_s = 10
 actions = ["voice", "gui"]
-voice_line = "regroup"
-hotkey = "ctrl+alt+r"
+voice_line = "double_damage"
+hotkey = "ctrl+alt+4"
+
+[[trigger]]
+id = "boss_spawn"
+kind = "alert"
+label = "Boss spawn"
+short_label = "Boss spawn"
+category = "boss"
+toast = false                 # игру уже показывает баннер спавна — не дублируем тостом
+template = "templates/alert_spawn.png"   # «has appeared! Rush to battle immediately!»
+threshold = 0.85
+min_frames = 2
+lockout_s = 120
+actions = ["voice", "gui"]
+voice_line = "boss"
+hotkey = "ctrl+alt+b"
+
+[[trigger]]
+id = "you_got_a_problem"
+kind = "alert"
+label = "Double damage on Bulwark"
+short_label = "Double damage: Bulwark"
+category = "double_damage"
+template = "templates/alert_you_got_a_problem.png"
+threshold = 0.85
+min_frames = 2
+lockout_s = 15
+timer_s = 10
+actions = ["voice", "gui"]
+voice_line = "double_damage"
+hotkey = "ctrl+alt+5"
+
+# --- Иконки в ряду под boss-баром (позиция в ряду любая, ищем NCC по всей зоне ряда) ---
+
+[[trigger]]
+id = "city_protection_icon"
+kind = "buff"
+label = "Enemy city protection"
+short_label = "Enemy city protection"
+icon = "templates/icon_city_protection.png"
+category = "city_protection"
+long_cooldown = true
+show_last_s = 10
+template = "templates/icon_city_protection.png"
+threshold = 0.85
+min_frames = 3
+lockout_s = 25
+timer_s = 20              # invincible 20s (подтверждено по баннеру и иконке)
+actions = ["gui", "voice"]
+voice_line = "city_protection"
+
+# Heal cut отдельным триггером не нужен: desperate surge = healcut (алерт выше, voice_line "heal_cut").

@@ -9,8 +9,13 @@ mod client;
 mod layout;
 mod pack;
 mod profile;
+mod widget;
 
 pub use client::ClientConfig;
-pub use layout::{Layout, LayoutMeta, Roi, Zone};
-pub use pack::{Action, Pack, PackMeta, TriggerDef, TriggerKind};
+pub use layout::{Layout, LayoutMeta, OverlayLayout, OverlayRect, Roi, Zone};
+pub use pack::{Action, Pack, PackMeta, TriggerCategory, TriggerDef, TriggerKind};
 pub use profile::{Profile, ResolvedTrigger};
+pub use widget::{
+    clamp_widget_size, RendererKind, WidgetConfig, DEFAULT_WIDGET_HEIGHT, DEFAULT_WIDGET_WIDTH,
+    MAX_WIDGET_HEIGHT, MAX_WIDGET_WIDTH, MIN_WIDGET_HEIGHT, MIN_WIDGET_WIDTH,
+};

@@ -3,11 +3,90 @@
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct OverlayRect {
+    /// Доли рабочей области монитора: x/y — левый верхний угол, w/h — размер.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl OverlayRect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub(crate) fn sanitized(self, fallback: Self) -> Self {
+        let finite = |value: f32, default: f32| {
+            if value.is_finite() { value } else { default }
+        };
+        Self {
+            x: finite(self.x, fallback.x).clamp(-1.0, 2.0),
+            y: finite(self.y, fallback.y).clamp(-1.0, 2.0),
+            w: finite(self.w, fallback.w).clamp(0.05, 1.0),
+            h: finite(self.h, fallback.h).clamp(0.05, 1.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayLayout {
+    pub enabled: bool,
+    pub edit_hotkey: String,
+    pub chips: OverlayRect,
+    pub toasts: OverlayRect,
+}
+
+impl Default for OverlayLayout {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            edit_hotkey: "ctrl+alt+w".into(),
+            chips: OverlayRect::new(0.015, 0.29, 0.20, 0.21),
+            // Правый край: 0.72 + 0.25 = 0.97, то есть отступ 3%.
+            toasts: OverlayRect::new(0.72, 0.54, 0.25, 0.18),
+        }
+    }
+}
+
+impl OverlayLayout {
+    pub fn sanitized(mut self) -> Self {
+        let defaults = Self::default();
+        self.chips = self.chips.sanitized(defaults.chips);
+        self.toasts = self.toasts.sanitized(defaults.toasts);
+        self
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Layout {
     pub layout: LayoutMeta,
     #[serde(rename = "zone", default)]
     pub zones: Vec<Zone>,
+    #[serde(default)]
+    pub overlay: OverlayLayout,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            layout: LayoutMeta {
+                resolution: [1920, 1080],
+                ui_scale: 1.0,
+            },
+            zones: Vec::new(),
+            overlay: OverlayLayout::default(),
+        }
+    }
+}
+
+impl Layout {
+    pub fn sanitized(mut self) -> Self {
+        self.overlay = self.overlay.sanitized();
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,5 +146,31 @@ mod tests {
         let r = Roi([1.2, 0.5, 0.9, -0.1]);
         let (x, y, w, h) = r.to_pixels(1000, 1000);
         assert_eq!((x, y, w, h), (900, 0, 100, 500));
+    }
+
+    #[test]
+    fn overlay_defaults_are_disabled_and_normalized() {
+        let overlay = OverlayLayout::default();
+        assert!(!overlay.enabled);
+        assert_eq!(overlay.edit_hotkey, "ctrl+alt+w");
+        assert_eq!(overlay.chips, OverlayRect::new(0.015, 0.29, 0.20, 0.21));
+        assert!((overlay.toasts.x + overlay.toasts.w - 0.97).abs() < 0.0001);
+        assert_eq!(overlay.toasts.y, 0.54);
+    }
+
+    #[test]
+    fn missing_overlay_uses_defaults_and_invalid_geometry_is_sanitized() {
+        let layout: Layout = toml::from_str("[layout]\nresolution = [1920, 1080]\n").unwrap();
+        assert!(!layout.overlay.enabled);
+
+        let overlay = OverlayLayout {
+            chips: OverlayRect::new(f32::NAN, -50.0, 0.0, 50.0),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(overlay.chips.x, OverlayLayout::default().chips.x);
+        assert_eq!(overlay.chips.y, -1.0);
+        assert_eq!(overlay.chips.w, 0.05);
+        assert_eq!(overlay.chips.h, 1.0);
     }
 }

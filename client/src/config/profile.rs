@@ -28,7 +28,7 @@ impl ResolvedTrigger<'_> {
 impl Profile {
     pub fn load(dir: &Path) -> Result<Self> {
         let pack: Pack = read_toml(&dir.join("pack.toml"))?;
-        let layout: Layout = read_toml(&dir.join("layout.toml"))?;
+        let layout: Layout = read_toml::<Layout>(&dir.join("layout.toml"))?.sanitized();
         let p = Self { root: dir.to_path_buf(), pack, layout };
         p.validate()?;
         Ok(p)
@@ -62,7 +62,11 @@ impl Profile {
                 pack: super::PackMeta { version: 1, name: "imported".into() },
                 triggers: m.triggers.into_iter().map(|t| t.def).collect(),
             },
-            layout: Layout { layout: m.profile, zones },
+            layout: Layout {
+                layout: m.profile,
+                zones,
+                ..Default::default()
+            },
         };
         p.validate()?;
         Ok(p)

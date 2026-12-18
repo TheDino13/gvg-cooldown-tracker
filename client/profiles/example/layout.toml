@@ -1,29 +1,48 @@
 # Личная раскладка: только зоны (x1, y1, x2, y2 в долях экрана). Создаётся вкладкой «Калибровка».
+# Здесь — zones для записи 1919x1079 (1080p borderless), снятые по data/.
 
 [layout]
-resolution = [2560, 1440]
+resolution = [1919, 1079]
 ui_scale = 1.0
+
+# Зона золотых алертов: вся строка баннера (имя в начале сдвигает текст, зона покрывает всю ширину).
+# Баннер виден на y ~195-285, x ~330-1560 в кадрах 1919x1079.
+
+[[zone]]
+trigger = "city_protection"
+roi = [0.15, 0.18, 0.85, 0.27]
+
+[[zone]]
+trigger = "zeal"
+roi = [0.15, 0.18, 0.85, 0.27]
+
+[[zone]]
+trigger = "desperate_surge"
+roi = [0.15, 0.18, 0.85, 0.27]
+
+[[zone]]
+trigger = "hair_pulling"
+roi = [0.15, 0.18, 0.85, 0.27]
 
 [[zone]]
 trigger = "boss_spawn"
-roi = [0.02, 0.62, 0.30, 0.78]
+roi = [0.15, 0.18, 0.85, 0.27]
 
 [[zone]]
-trigger = "enemy_heal_cut"
-roi = [0.40, 0.80, 0.60, 0.86]
+trigger = "you_got_a_problem"
+roi = [0.15, 0.18, 0.85, 0.27]
+
+# Ряд иконок под boss-баром: y ~205-260, x ~400-780 (icons ~45x45).
 
 [[zone]]
-trigger = "enemy_double_damage"
-roi = [0.40, 0.80, 0.60, 0.86]
+trigger = "city_protection_icon"
+roi = [0.20, 0.185, 0.60, 0.25]
+fresh_template = "templates/icon_city_protection_fresh.png"   # та же иконка без цифры кулдауна — для чтения шторки
 
-[[zone]]
-trigger = "city_shield"
-roi = [0.40, 0.80, 0.60, 0.86]
-
-[[zone]]
-trigger = "enemy_used_x"
-roi = [0.02, 0.62, 0.30, 0.78]
-
-[[zone]]
-trigger = "my_skill_1"
-roi = [0.45, 0.92, 0.47, 0.96]
+# Личный компактный оверлей. Координаты и размеры — доли рабочей области монитора.
+# Общий pack.toml эти позиции не содержит. По умолчанию оверлей выключен.
+[overlay]
+enabled = false
+edit_hotkey = "ctrl+alt+w"
+chips = { x = 0.015, y = 0.29, w = 0.20, h = 0.21 }
+toasts = { x = 0.72, y = 0.54, w = 0.25, h = 0.18 } # правый край 0.97 = отступ 3%
