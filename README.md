@@ -2,11 +2,28 @@
 
 Lightweight Windows desktop HUD and click-through overlay for tracking Guild vs Guild (GvG) cooldowns in **Where Winds Meet**, with optional real-time guild sync and Discord voice callouts via [FrostBloom](https://frostbloom.duckdns.org/gvg_tracker).
 
-## Safety & Design Principles
+## Performance & Resource Usage
 
-- **Screen pixels only.** Captures frames via Windows Graphics Capture (`windows-capture`), runs Windows native OCR and template matching, and renders a separate click-through overlay window excluded from capture (`WDA_EXCLUDEFROMCAPTURE`).
-- **No game injection.** Does not read game memory, hook graphics APIs, inspect network traffic, or send input to the game.
-- **Standalone executable.** Single portable `gvg-tracker.exe` with embedded default profile and SHA-256 verified auto-updates from GitHub Releases.
+Measured on Windows 11 (16-thread CPU) running the standalone release binary at the default 150 ms (~6.7 FPS) capture interval:
+
+| Metric | Value | Notes |
+|---|---|---|
+| Executable size | **8.0 MB** | Single portable `.exe`, no installer or runtime needed |
+| Main process RAM | **~125–135 MB** | Working Set (GUI + Windows Graphics Capture + OCR + ZNCC) |
+| Overlay process RAM | **~65 MB** | Working Set (separate UI-only `--overlay-child` process) |
+| Total RAM | **~190–200 MB** | With default `glow` OpenGL renderer |
+| CPU usage | **~5–6% main / < 0.5% overlay** | Adjustable capture interval (`50–500 ms` in Settings) |
+| Detection latency | **~300–450 ms** | 2 consecutive matching frames at 150 ms to avoid false positives; hotkeys fire immediately |
+| Network bandwidth | **< 1 KB / event** | Persistent `wss://` sends small JSON events only; zero frames or screenshots are uploaded |
+
+## Security & Privacy
+
+- **Read-only screen capture (no injection):** Uses the standard Windows Graphics Capture API (`windows-capture`). Never reads game memory, hooks graphics APIs (DirectX/Vulkan), injects DLLs, or sends simulated input to the game.
+- **Process isolation:** The click-through overlay runs in a separate UI-only child process (`--overlay-child`) communicating over local stdin/stdout JSON lines. It never loads `client.toml`, auth tokens, capture code, or network clients.
+- **Capture-safe overlay:** Marks overlay windows with `WDA_EXCLUDEFROMCAPTURE` and uses click-through layered windows (`LWA_COLORKEY | LWA_ALPHA`).
+- **Transport & token hygiene:** Enforces encrypted `wss://` / `https://` for remote servers. Tokens are sent only in the first WebSocket `auth` frame or `Authorization: Bearer` header (never in query strings), redacted in debug logs, and scoped strictly to tracker endpoints on FrostBloom.
+- **Verified self-updates:** Checks GitHub Releases over HTTPS against a strict GitHub host allowlist, verifies the downloaded binary's SHA-256 hash against `SHA256SUMS.txt` and Windows PE (`MZ`) header, and swaps the executable atomically with rollback on failure.
+- **Offline-first & zero telemetry:** No analytics, crash uploads, or background tracking. Works completely offline in local mode without a server or token.
 
 ## Download & Quick Start
 
