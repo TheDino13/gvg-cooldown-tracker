@@ -1,0 +1,14 @@
+# Copy to client.toml beside gvg-tracker.exe (or just launch the app to auto-generate one).
+server_url = "wss://frostbloom.duckdns.org"
+guild_id = "123456789"
+token = "paste-your-tracker-token-here"
+client_id = "officer-pc"
+profile_dir = "profiles/example"
+frame_interval_ms = 150
+
+# Automatic updates from GitHub Releases (HTTPS + SHA-256 verified).
+update_repo = "TheDino13/gvg-cooldown-tracker"
+auto_check_updates = true
+
+# Optional: renderer and main window position can be configured in widget.toml beside this file.
+# Overlay toggle, edit hotkey (default ctrl+alt+w), scale, and opacity are stored in layout.toml.

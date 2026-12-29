@@ -1,0 +1,84 @@
+# Общий пак гильдии: эталоны и настройки триггеров. Один на гильдию, раздаётся с сервера.
+# Эталоны (PNG в templates/) — это датасет, в каркас не входят: их снимают калибровкой.
+
+[pack]
+version = 1
+name = "example"
+
+[[trigger]]
+id = "boss_spawn"
+kind = "alert"            # alert | buff | skill | manual
+label = "Босс"
+template = "templates/boss_spawn.png"
+threshold = 0.75          # ZNCC: фон и чужие строки дают ≤ 0,6, эталон из другого разрешения ~0,8
+min_frames = 2            # сколько кадров подряд до срабатывания
+lockout_s = 120           # не срабатывать повторно столько секунд
+actions = ["voice", "gui"]
+voice_line = "boss"       # id строки из Custom Voice Lines
+hotkey = "ctrl+alt+b"     # ручной запуск того же события
+
+[[trigger]]
+id = "enemy_heal_cut"
+kind = "buff"
+label = "Heal cut"
+template = "templates/heal_cut.png"
+threshold = 0.88          # похожие иконки в сером дают до 0,86 (зелёный крест против heal cut)
+min_frames = 3
+lockout_s = 45
+timer_s = 45              # TODO: уточнить откат (открытый вопрос)
+actions = ["gui"]
+
+[[trigger]]
+id = "enemy_double_damage"
+kind = "buff"
+label = "Double damage"
+template = "templates/double_damage.png"
+threshold = 0.88
+min_frames = 3
+lockout_s = 60
+timer_s = 60              # TODO: уточнить откат (открытый вопрос)
+actions = ["gui"]
+
+[[trigger]]
+id = "city_shield"
+kind = "buff"
+label = "Защита города"
+template = "templates/city_shield.png"
+threshold = 0.88
+min_frames = 3
+lockout_s = 90
+timer_s = 90              # TODO: уточнить откат (открытый вопрос)
+actions = ["gui"]
+
+[[trigger]]
+id = "enemy_used_x"
+kind = "alert"            # «Имя использовал X»: эталон только с постоянной части
+label = "Враг: X"
+template = "templates/used_x.png"
+threshold = 0.75
+min_frames = 2
+lockout_s = 30
+timer_s = 30
+actions = ["voice", "gui"]
+voice_line = "enemy_x"
+hotkey = "ctrl+alt+x"
+
+[[trigger]]
+id = "my_skill_1"
+kind = "skill"
+label = "Мой скилл 1"
+template = "templates/my_skill_1_ready.png"
+threshold = 0.80          # для skill: доля яркости от эталона «готово»
+min_frames = 1
+lockout_s = 5
+timer_s = 20
+actions = ["gui"]
+
+[[trigger]]
+id = "regroup"
+kind = "manual"           # только кнопка и хоткей
+label = "Сбор"
+lockout_s = 10
+actions = ["voice", "gui"]
+voice_line = "regroup"
+hotkey = "ctrl+alt+r"

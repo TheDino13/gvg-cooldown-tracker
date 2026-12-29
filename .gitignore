@@ -1,0 +1,20 @@
+client/target/
+dist/
+client/client.toml
+client/widget.toml
+client/profiles/default/
+client/profiles/*/captures/
+__pycache__/
+*.egg-info/
+.venv/
+.ruff_cache/
+.pytest_cache/
+.sunfire/
+.env
+.env.*
+!.env.example
+
+# скриншоты датасета не в гит
+data/
+target-e2e/
+dataset/

@@ -1,0 +1,162 @@
+# Guild trigger pack: templates, OCR patterns, and cooldown metadata.
+# Trigger order defines the 2-column card order in the Tracker and the chip order in the Overlay.
+# lockout_s — detector debounce window, NOT ability cooldown.
+# timer_s   — active effect / curtain duration.
+# cooldown_s — full ability cooldown for GUI & overlay.
+
+[pack]
+version = 2
+name = "gvg-w3"
+
+[[trigger]]
+id = "city_protection"
+kind = "alert"
+label = "City Protection"
+description = "Invincible · 20s"
+short_label = "City Protection"
+icon = "templates/icon_city_protection.png"
+category = "city_protection"
+side = "ally"
+long_cooldown = true
+show_last_s = 10
+template = "templates/alert_city_protection.png"
+ocr_patterns = ["city protection", "invincible for 20"]
+threshold = 0.85
+min_frames = 2
+lockout_s = 25
+timer_s = 20
+cooldown_s = 180
+actions = ["voice", "gui"]
+voice_line = "city_protection"
+hotkey = "ctrl+alt+1"
+
+[[trigger]]
+id = "city_protection_icon"
+kind = "buff"
+label = "Enemy City Protection"
+description = "Invincible · 20s"
+short_label = "Enemy City Protection"
+icon = "templates/icon_city_protection.png"
+category = "city_protection"
+side = "enemy"
+long_cooldown = true
+show_last_s = 10
+template = "templates/icon_city_protection.png"
+threshold = 0.82
+min_frames = 3
+lockout_s = 25
+timer_s = 20
+cooldown_s = 180
+actions = ["gui", "voice"]
+voice_line = "city_protection"
+
+[[trigger]]
+id = "desperate_surge"
+kind = "alert"
+label = "Desperate Surge"
+description = "Heal cut 60% · 15s"
+short_label = "Desperate Surge"
+category = "heal_cut"
+side = "ally"
+template = "templates/alert_desperate_surge.png"
+ocr_patterns = ["desperate surge", "healing reduction", "60% healing"]
+banner_tint = "neutral"
+threshold = 0.85
+min_frames = 2
+lockout_s = 20
+timer_s = 15
+cooldown_s = 120
+actions = ["voice", "gui"]
+voice_line = "heal_cut"
+hotkey = "ctrl+alt+3"
+
+[[trigger]]
+id = "enemyDesperateSurge"
+kind = "alert"
+label = "Enemy Desperate Surge"
+description = "Heal cut 60% · 15s"
+short_label = "Enemy Desperate Surge"
+category = "heal_cut"
+side = "enemy"
+template = "templates/alert_enemy_desperate_surge.png"
+ocr_patterns = ["desperate surge", "healing reduction", "60% healing"]
+banner_tint = "red"
+threshold = 0.85
+min_frames = 2
+lockout_s = 20
+timer_s = 15
+cooldown_s = 120
+actions = ["gui"]
+
+[[trigger]]
+id = "hair_pulling"
+kind = "alert"
+label = "Goose Double Damage"
+description = "Double damage · 10s"
+short_label = "Goose Double Damage"
+category = "double_damage"
+side = "enemy"
+template = "templates/alert_hair_pulling.png"
+ocr_patterns = ["hair pulling", "goose takes double"]
+threshold = 0.85
+min_frames = 2
+lockout_s = 15
+timer_s = 10
+cooldown_s = 90
+actions = ["voice", "gui"]
+voice_line = "double_damage"
+hotkey = "ctrl+alt+4"
+
+[[trigger]]
+id = "you_got_a_problem"
+kind = "alert"
+label = "Bulwark Double Damage"
+description = "Double damage · 10s"
+short_label = "Bulwark Double Damage"
+category = "double_damage"
+side = "enemy"
+template = "templates/alert_you_got_a_problem.png"
+ocr_patterns = ["you got a problem", "bulwark takes double"]
+threshold = 0.85
+min_frames = 2
+lockout_s = 15
+timer_s = 10
+cooldown_s = 90
+actions = ["voice", "gui"]
+voice_line = "double_damage"
+hotkey = "ctrl+alt+5"
+
+[[trigger]]
+id = "zeal"
+kind = "alert"
+label = "Zeal / Morale"
+description = "Faction morale boost"
+short_label = "Zeal / Morale"
+category = "morale"
+side = "ally"
+template = "templates/alert_zeal.png"
+ocr_patterns = ["boosts entire faction", "faction's morale", "morale is full"]
+threshold = 0.85
+min_frames = 2
+lockout_s = 30
+actions = ["voice", "gui"]
+voice_line = "zeal"
+hotkey = "ctrl+alt+2"
+
+[[trigger]]
+id = "boss_spawn"
+kind = "alert"
+label = "Boss Spawn"
+description = "Zhuxie Gu'e"
+short_label = "Boss Spawn"
+category = "boss"
+toast = false
+template = "templates/alert_spawn.png"
+ocr_patterns = ["rush to battle", "has appeared"]
+ocr_exclude = ["outpost", "xuanyuan cult"]
+threshold = 0.85
+min_frames = 2
+lockout_s = 120
+actions = ["voice", "gui"]
+voice_line = "boss"
+hotkey = "ctrl+alt+b"

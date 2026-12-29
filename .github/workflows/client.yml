@@ -1,0 +1,42 @@
+# Этап M3: сборка одного .exe. Положить в .github/workflows/ репозитория, когда он появится.
+name: client
+
+on:
+  push:
+    paths: ["client/**", ".github/workflows/client.yml"]
+  pull_request:
+    paths: ["client/**"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults: { run: { working-directory: client } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: client }
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --no-default-features --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo test --no-default-features --lib
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    defaults: { run: { working-directory: client } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: client }
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gvg-tracker
+          path: |
+            client/target/release/gvg-tracker.exe
+            client/client.example.toml
+            client/profiles/example/
